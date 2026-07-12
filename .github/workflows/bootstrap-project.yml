@@ -45,6 +45,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
+      - name: Generate synthetic fallback data
+        if: steps.bootstrap.outputs.present == 'true'
+        run: python scripts/generate_demo_data.py
+
       - name: Download and validate IBM dataset
         if: steps.bootstrap.outputs.present == 'true'
         run: python scripts/download_dataset.py --destination data/WA_Fn-UseC_-HR-Employee-Attrition.csv
