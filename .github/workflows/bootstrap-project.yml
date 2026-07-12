@@ -22,7 +22,7 @@ jobs:
         id: bootstrap
         shell: bash
         run: |
-          if [ -f bootstrap_project.py ]; then
+          if compgen -G '.bootstrap/part*.txt' > /dev/null; then
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
@@ -37,7 +37,25 @@ jobs:
 
       - name: Restore project source
         if: steps.bootstrap.outputs.present == 'true'
-        run: python bootstrap_project.py
+        shell: python
+        run: |
+          import base64
+          from io import BytesIO
+          from pathlib import Path
+          import zipfile
+
+          root = Path.cwd().resolve()
+          parts = sorted((root / '.bootstrap').glob('part*.txt'))
+          payload = ''.join(part.read_text() for part in parts)
+          archive = base64.b64decode(payload)
+          with zipfile.ZipFile(BytesIO(archive)) as bundle:
+              members = bundle.infolist()
+              for member in members:
+                  target = (root / member.filename).resolve()
+                  if root not in target.parents and target != root:
+                      raise RuntimeError(f'Unsafe archive member: {member.filename}')
+              bundle.extractall(root)
+          print(f'Restored {len(members)} project files from {len(parts)} bootstrap parts')
 
       - name: Install dependencies
         if: steps.bootstrap.outputs.present == 'true'
@@ -72,7 +90,7 @@ jobs:
         if: steps.bootstrap.outputs.present == 'true'
         shell: bash
         run: |
-          rm bootstrap_project.py
+          rm -rf .bootstrap
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -A
