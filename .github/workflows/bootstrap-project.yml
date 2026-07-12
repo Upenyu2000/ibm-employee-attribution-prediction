@@ -1,0 +1,76 @@
+name: Materialise PeoplePulse project
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  materialise-and-test:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out writable pull-request branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+          fetch-depth: 0
+
+      - name: Detect bootstrap package
+        id: bootstrap
+        shell: bash
+        run: |
+          if [ -f bootstrap_project.py ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Python
+        if: steps.bootstrap.outputs.present == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Restore project source
+        if: steps.bootstrap.outputs.present == 'true'
+        run: python bootstrap_project.py
+
+      - name: Install dependencies
+        if: steps.bootstrap.outputs.present == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Download and validate IBM dataset
+        if: steps.bootstrap.outputs.present == 'true'
+        run: python scripts/download_dataset.py --destination data/WA_Fn-UseC_-HR-Employee-Attrition.csv
+
+      - name: Verify dataset dimensions
+        if: steps.bootstrap.outputs.present == 'true'
+        shell: python
+        run: |
+          import pandas as pd
+          path = 'data/WA_Fn-UseC_-HR-Employee-Attrition.csv'
+          frame = pd.read_csv(path, encoding='utf-8-sig')
+          assert frame.shape == (1470, 35), frame.shape
+          assert set(frame['Attrition'].unique()) == {'Yes', 'No'}
+          print(f'Validated {len(frame):,} records and {len(frame.columns)} columns')
+
+      - name: Run automated tests
+        if: steps.bootstrap.outputs.present == 'true'
+        run: python -m unittest discover -s tests -v
+
+      - name: Commit materialised project
+        if: steps.bootstrap.outputs.present == 'true'
+        shell: bash
+        run: |
+          rm bootstrap_project.py
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Build PeoplePulse attrition platform with IBM dataset [skip ci]'
+          git push origin HEAD:${{ github.head_ref }}
