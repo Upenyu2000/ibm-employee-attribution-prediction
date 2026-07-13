@@ -1,0 +1,83 @@
+name: Materialise IBM dataset and validate app
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  materialise-and-test:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out writable branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Download IBM HR attrition dataset
+        run: |
+          mkdir -p data
+          python - <<'PY'
+          from pathlib import Path
+          import urllib.request
+
+          urls = [
+              'https://raw.githubusercontent.com/mragpavank/ibm-hr-analytics-attrition-dataset/master/WA_Fn-UseC_-HR-Employee-Attrition.csv',
+              'https://cdn.jsdelivr.net/gh/mragpavank/ibm-hr-analytics-attrition-dataset@master/WA_Fn-UseC_-HR-Employee-Attrition.csv',
+          ]
+          destination = Path('data/WA_Fn-UseC_-HR-Employee-Attrition.csv')
+          last_error = None
+          for url in urls:
+              try:
+                  with urllib.request.urlopen(url, timeout=45) as response:
+                      destination.write_bytes(response.read())
+                  break
+              except Exception as exc:
+                  last_error = exc
+          else:
+              raise RuntimeError(f'Unable to download dataset: {last_error}')
+          print(destination, destination.stat().st_size)
+          PY
+
+      - name: Validate dataset and application
+        run: |
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          import pandas as pd
+
+          ast.parse(Path('main.py').read_text(encoding='utf-8'))
+          frame = pd.read_csv('data/WA_Fn-UseC_-HR-Employee-Attrition.csv', encoding='utf-8-sig')
+          assert frame.shape == (1470, 35), frame.shape
+          assert set(frame['Attrition'].unique()) == {'Yes', 'No'}
+          print(f'Validated {len(frame):,} employee records and {len(frame.columns)} columns')
+          PY
+
+      - name: Commit dataset to pull-request branch
+        if: github.event_name == 'pull_request'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data/WA_Fn-UseC_-HR-Employee-Attrition.csv
+          if git diff --cached --quiet; then
+            echo 'Dataset already present'
+          else
+            git commit -m 'Add validated IBM HR attrition dataset [skip ci]'
+            git push origin HEAD:${{ github.head_ref }}
+          fi
